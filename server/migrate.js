@@ -1,0 +1,11 @@
+import 'dotenv/config';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Pool } from 'pg';
+if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required');
+const root = path.dirname(fileURLToPath(import.meta.url));
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+await pool.query(fs.readFileSync(path.join(root, 'schema.sql'), 'utf8'));
+await pool.end();
+console.log('Database schema applied');

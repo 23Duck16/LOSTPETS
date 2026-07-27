@@ -1,0 +1,16 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: lostpets
+      POSTGRES_USER: lostpets
+      POSTGRES_PASSWORD: lostpets_dev_password
+    ports: ["5432:5432"]
+    volumes: ["lostpets_postgres:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lostpets -d lostpets"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+volumes:
+  lostpets_postgres:
