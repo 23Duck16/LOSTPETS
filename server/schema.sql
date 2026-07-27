@@ -1,6 +1,55 @@
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 CREATE TABLE IF NOT EXISTS organizations (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text NOT NULL, kind text NOT NULL, verified boolean NOT NULL DEFAULT false, created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS users (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text NOT NULL, email text NOT NULL UNIQUE, password_hash text NOT NULL, role text NOT NULL, organization_id uuid REFERENCES organizations(id), created_at timestamptz NOT NULL DEFAULT now());
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified_at timestamptz;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS session_version integer NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS mfa_enabled boolean NOT NULL DEFAULT false;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS mfa_secret_ciphertext bytea;
+
+CREATE TABLE IF NOT EXISTS mfa_recovery_codes (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  code_hash text NOT NULL UNIQUE,
+  used_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS mfa_recovery_codes_user_idx ON mfa_recovery_codes(user_id) WHERE used_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS account_action_tokens (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  purpose text NOT NULL CHECK (purpose IN ('verify_email','reset_password')),
+  token_hash text NOT NULL UNIQUE,
+  expires_at timestamptz NOT NULL,
+  used_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS account_action_tokens_lookup_idx ON account_action_tokens(token_hash,purpose,expires_at);
+
+CREATE TABLE IF NOT EXISTS notification_outbox (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  channel text NOT NULL CHECK (channel IN ('email','sms')),
+  destination_ciphertext bytea NOT NULL,
+  template text NOT NULL,
+  payload jsonb NOT NULL DEFAULT '{}',
+  status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','processing','sent','failed','suppressed')),
+  attempts integer NOT NULL DEFAULT 0,
+  available_at timestamptz NOT NULL DEFAULT now(),
+  sent_at timestamptz,
+  last_error text NOT NULL DEFAULT '',
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS notification_outbox_pending_idx ON notification_outbox(status,available_at);
+
+CREATE TABLE IF NOT EXISTS security_audit (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid REFERENCES users(id) ON DELETE SET NULL,
+  event_type text NOT NULL,
+  outcome text NOT NULL,
+  metadata jsonb NOT NULL DEFAULT '{}',
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS security_audit_user_idx ON security_audit(user_id,created_at DESC);
 CREATE TABLE IF NOT EXISTS cases (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), owner_id uuid NOT NULL REFERENCES users(id), organization_id uuid REFERENCES organizations(id), pet_name text NOT NULL, species text NOT NULL, breed text NOT NULL DEFAULT '', color text NOT NULL DEFAULT '', microchip text, city text NOT NULL, notes text NOT NULL DEFAULT '', status text NOT NULL DEFAULT 'lost', created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(), CONSTRAINT valid_case_status CHECK (status IN ('lost','found','in_care','contact_in_progress','reunited','closed')));
 CREATE INDEX IF NOT EXISTS cases_microchip_idx ON cases(microchip) WHERE microchip IS NOT NULL;
 CREATE INDEX IF NOT EXISTS cases_owner_idx ON cases(owner_id,updated_at DESC);
@@ -222,6 +271,20 @@ CREATE TABLE IF NOT EXISTS advertiser_campaigns (
   CONSTRAINT valid_campaign_status CHECK (status IN ('pending','approved','needs_changes','rejected','active','paused','ended'))
 );
 CREATE INDEX IF NOT EXISTS advertiser_campaigns_active_idx ON advertiser_campaigns(status,starts_at,ends_at);
+ALTER TABLE advertiser_campaigns ADD COLUMN IF NOT EXISTS owner_user_id uuid REFERENCES users(id);
+ALTER TABLE advertiser_campaigns ADD COLUMN IF NOT EXISTS stripe_customer_id text;
+ALTER TABLE advertiser_campaigns ADD COLUMN IF NOT EXISTS stripe_subscription_id text UNIQUE;
+ALTER TABLE advertiser_campaigns ADD COLUMN IF NOT EXISTS billing_status text NOT NULL DEFAULT 'not_started';
+DO $$ BEGIN
+  ALTER TABLE advertiser_campaigns ADD CONSTRAINT valid_campaign_billing_status CHECK (billing_status IN ('not_started','checkout_pending','active','past_due','canceled'));
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+CREATE TABLE IF NOT EXISTS stripe_webhook_events (
+  event_id text PRIMARY KEY,
+  event_type text NOT NULL,
+  processed_at timestamptz NOT NULL DEFAULT now()
+);
 
 -- Aggregate-only counters: no IP address, user id, session id, case id, or device id.
 CREATE TABLE IF NOT EXISTS community_aggregate_metrics (
@@ -259,6 +322,86 @@ CREATE TABLE IF NOT EXISTS community_moderation_audit (
   CONSTRAINT valid_community_audit_entity CHECK (entity_type IN ('event','resource','organization','campaign'))
 );
 CREATE INDEX IF NOT EXISTS community_moderation_audit_entity_idx ON community_moderation_audit(entity_type,entity_id,created_at DESC);
+
+CREATE TABLE IF NOT EXISTS jurisdictions (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  state_code char(2) NOT NULL,
+  state_name text NOT NULL,
+  county_name text NOT NULL DEFAULT '',
+  fips_code text,
+  active boolean NOT NULL DEFAULT true,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (state_code,county_name)
+);
+CREATE INDEX IF NOT EXISTS jurisdictions_state_county_idx ON jurisdictions(state_code,county_name);
+INSERT INTO jurisdictions (state_code,state_name,county_name) VALUES
+('AL','Alabama',''),('AK','Alaska',''),('AZ','Arizona',''),('AR','Arkansas',''),('CA','California',''),
+('CO','Colorado',''),('CT','Connecticut',''),('DE','Delaware',''),('DC','District of Columbia',''),('FL','Florida',''),
+('GA','Georgia',''),('HI','Hawaii',''),('ID','Idaho',''),('IL','Illinois',''),('IN','Indiana',''),
+('IA','Iowa',''),('KS','Kansas',''),('KY','Kentucky',''),('LA','Louisiana',''),('ME','Maine',''),
+('MD','Maryland',''),('MA','Massachusetts',''),('MI','Michigan',''),('MN','Minnesota',''),('MS','Mississippi',''),
+('MO','Missouri',''),('MT','Montana',''),('NE','Nebraska',''),('NV','Nevada',''),('NH','New Hampshire',''),
+('NJ','New Jersey',''),('NM','New Mexico',''),('NY','New York',''),('NC','North Carolina',''),('ND','North Dakota',''),
+('OH','Ohio',''),('OK','Oklahoma',''),('OR','Oregon',''),('PA','Pennsylvania',''),('RI','Rhode Island',''),
+('SC','South Carolina',''),('SD','South Dakota',''),('TN','Tennessee',''),('TX','Texas',''),('UT','Utah',''),
+('VT','Vermont',''),('VA','Virginia',''),('WA','Washington',''),('WV','West Virginia',''),('WI','Wisconsin',''),('WY','Wyoming','')
+ON CONFLICT (state_code,county_name) DO UPDATE SET state_name=EXCLUDED.state_name,active=true;
+
+CREATE TABLE IF NOT EXISTS content_sources (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  name text NOT NULL,
+  source_type text NOT NULL CHECK (source_type IN ('government','nonprofit','shelter','veterinary_partner','manual')),
+  base_url text,
+  jurisdiction_id uuid REFERENCES jurisdictions(id),
+  terms_reviewed_at timestamptz,
+  active boolean NOT NULL DEFAULT true,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS content_import_jobs (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  source_id uuid NOT NULL REFERENCES content_sources(id),
+  status text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','running','needs_review','completed','failed')),
+  records_seen integer NOT NULL DEFAULT 0,
+  records_created integer NOT NULL DEFAULT 0,
+  records_updated integer NOT NULL DEFAULT 0,
+  records_rejected integer NOT NULL DEFAULT 0,
+  error_summary text NOT NULL DEFAULT '',
+  started_at timestamptz,
+  completed_at timestamptz,
+  created_by uuid REFERENCES users(id),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS content_source_records (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  source_id uuid NOT NULL REFERENCES content_sources(id),
+  external_id text NOT NULL,
+  entity_type text NOT NULL CHECK (entity_type IN ('event','resource','organization')),
+  entity_id uuid,
+  source_url text,
+  checksum text NOT NULL,
+  raw_payload jsonb NOT NULL,
+  last_seen_at timestamptz NOT NULL DEFAULT now(),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (source_id,external_id,entity_type)
+);
+CREATE INDEX IF NOT EXISTS content_source_records_checksum_idx ON content_source_records(checksum);
+
+CREATE TABLE IF NOT EXISTS moderation_appeals (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  entity_type text NOT NULL CHECK (entity_type IN ('event','resource','organization','campaign')),
+  entity_id uuid NOT NULL,
+  appellant_user_id uuid NOT NULL REFERENCES users(id),
+  reason text NOT NULL CHECK (char_length(reason) BETWEEN 20 AND 2000),
+  status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','under_review','upheld','overturned','withdrawn')),
+  assigned_admin_id uuid REFERENCES users(id),
+  decision_notes text NOT NULL DEFAULT '',
+  decided_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS moderation_appeals_queue_idx ON moderation_appeals(status,created_at);
 
 CREATE OR REPLACE FUNCTION purge_expired_community_metrics() RETURNS bigint AS $$
 DECLARE deleted_count bigint;

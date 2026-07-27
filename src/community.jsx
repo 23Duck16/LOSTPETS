@@ -3,186 +3,16 @@ import React, { useEffect, useMemo, useState } from "react";
 const COMMUNITY_API =
   import.meta.env.VITE_API_URL || "http://localhost:8787/api";
 
-const EVENT_FALLBACK = [
-  {
-    id: "event-1",
-    slug: "free-microchipping-clinic",
-    title: "Free Microchipping Clinic",
-    description:
-      "Free microchips for dogs and cats, with registration guidance and pet-loss prevention information.",
-    category: "microchipping",
-    eventDate: "2026-08-15T17:00:00.000Z",
-    eventEndDate: "2026-08-15T21:00:00.000Z",
-    locationName: "Paws Together Clinic",
-    locationArea: "North County Area",
-    city: "Martinez",
-    county: "Contra Costa",
-    stateCode: "CA",
-    organizerName: "Paws Together Clinic",
-    isFree: true,
-    cost: "Free",
-    registrationRequired: false,
-    verified: true,
-    tags: ["free", "microchipping"],
-  },
-  {
-    id: "event-2",
-    slug: "county-pet-preparedness",
-    title: "County Pet Preparedness Workshop",
-    description:
-      "Build a practical evacuation plan and emergency kit for every pet in your household.",
-    category: "preparedness",
-    eventDate: "2026-08-22T20:00:00.000Z",
-    eventEndDate: "2026-08-22T22:30:00.000Z",
-    locationName: "County Emergency Services",
-    locationArea: "Central County Area",
-    city: "Concord",
-    county: "Contra Costa",
-    stateCode: "CA",
-    organizerName: "County Animal Services",
-    isFree: true,
-    cost: "Free",
-    registrationRequired: true,
-    registrationLink: "https://example.org/register",
-    verified: true,
-    tags: ["free", "preparedness"],
-  },
-  {
-    id: "event-3",
-    slug: "shelter-adoption-day",
-    title: "Shelter Adoption Day",
-    description:
-      "Meet adoption-ready pets and speak with shelter foster coordinators.",
-    category: "adoption",
-    eventDate: "2026-08-29T18:00:00.000Z",
-    eventEndDate: "2026-08-29T22:00:00.000Z",
-    locationName: "Happy Tails Animal Shelter",
-    locationArea: "South County Area",
-    city: "San Ramon",
-    county: "Contra Costa",
-    stateCode: "CA",
-    organizerName: "Happy Tails Animal Shelter",
-    isFree: true,
-    cost: "Free",
-    registrationRequired: false,
-    verified: true,
-    tags: ["adoption", "foster"],
-  },
-];
-
-const RESOURCE_FALLBACK = [
-  {
-    id: "resource-1",
-    slug: "contra-costa-pet-food-pantry",
-    resourceType: "food_bank",
-    name: "Contra Costa Pet Food Pantry",
-    description:
-      "Free dog and cat food for households working to keep pets healthy and at home.",
-    organizationName: "Community Animal Support Network",
-    nonprofitStatus: true,
-    verified: true,
-    location: {
-      generalArea: "Central Contra Costa",
-      city: "Concord",
-      county: "Contra Costa",
-      stateCode: "CA",
-    },
-    operations: {
-      weekdayHours: "Tuesday and Thursday, 10:00 AM–2:00 PM",
-      saturdayHours: "First Saturday monthly",
-    },
-    eligibility: {
-      hasRequirements: false,
-      requirementsDescription: "Open to anyone in need",
-      requiresRegistration: false,
-    },
-    offerings: {
-      petFood: true,
-      supplies: ["basic supplies"],
-      microchipping: false,
-      veterinaryServices: false,
-      boardingCrisis: false,
-    },
-    cost: {
-      isFree: true,
-      donationBased: false,
-      slidingScale: false,
-      costDescription: "Free",
-    },
-    capacity: "First come, first served",
-    languagesServed: ["English", "Spanish"],
-    accessibility: {
-      wheelchairAccessible: true,
-      parkingAvailable: true,
-      publicTransitAccessible: true,
-    },
-    websiteUrl: "https://example.org",
-  },
-  {
-    id: "resource-2",
-    slug: "community-collar-leash",
-    resourceType: "supply_program",
-    name: "Community Collar & Leash Program",
-    description:
-      "Free collars, leashes, identification tags, and basic walking supplies.",
-    organizationName: "Safe Walks Coalition",
-    nonprofitStatus: true,
-    verified: true,
-    location: {
-      generalArea: "West County",
-      city: "Richmond",
-      county: "Contra Costa",
-      stateCode: "CA",
-    },
-    operations: { weekdayHours: "Monday–Friday, 9:00 AM–4:00 PM" },
-    eligibility: {
-      hasRequirements: false,
-      requirementsDescription: "No proof of income required",
-    },
-    offerings: {
-      petFood: false,
-      supplies: ["leashes", "collars", "poop bags"],
-      microchipping: false,
-    },
-    cost: { isFree: true, costDescription: "Free" },
-    capacity: "While supplies last",
-    languagesServed: ["English", "Spanish"],
-    accessibility: { wheelchairAccessible: true, parkingAvailable: true },
-    websiteUrl: "https://example.org",
-  },
-  {
-    id: "resource-3",
-    slug: "county-microchip-access",
-    resourceType: "microchipping",
-    name: "County Microchip Access Clinic",
-    description:
-      "Low-cost microchipping with registration help for dogs and cats.",
-    organizationName: "County Animal Services",
-    nonprofitStatus: true,
-    verified: true,
-    location: {
-      generalArea: "Central County",
-      city: "Martinez",
-      county: "Contra Costa",
-      stateCode: "CA",
-    },
-    operations: { weekdayHours: "Wednesday, 11:00 AM–3:00 PM" },
-    eligibility: {
-      hasRequirements: false,
-      requirementsDescription: "County residents welcome",
-    },
-    offerings: { microchipping: true, veterinaryServices: true },
-    cost: {
-      isFree: false,
-      slidingScale: true,
-      costDescription: "$10 or fee waiver",
-    },
-    capacity: "Appointment recommended",
-    languagesServed: ["English", "Spanish", "Tagalog"],
-    accessibility: { wheelchairAccessible: true, parkingAvailable: true },
-    websiteUrl: "https://example.org",
-  },
-];
+function setStructuredData(id, value) {
+  const selector = `script[data-lostpets-schema="${id}"]`;
+  document.querySelector(selector)?.remove();
+  if (!value) return;
+  const script = document.createElement("script");
+  script.type = "application/ld+json";
+  script.dataset.lostpetsSchema = id;
+  script.textContent = JSON.stringify(value);
+  document.head.append(script);
+}
 
 const EVENT_LABELS = {
   adoption: "Adoption",
@@ -264,13 +94,14 @@ function Icon({ name }) {
   );
 }
 
-function useCommunityData(path, fallback, token) {
-  const [items, setItems] = useState(fallback);
+function useCommunityData(path, token) {
+  const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   useEffect(() => {
     let active = true;
     fetch(`${COMMUNITY_API}${path}`, {
+      credentials: "include",
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     })
       .then(async (response) => {
@@ -307,17 +138,10 @@ function LocalServices({ placement = "events_sidebar" }) {
   );
   const { items } = useCommunityData(
     `/community/ads?placement=${placement}`,
-    [],
     null,
   );
-  const campaign = items[0] || {
-    id: "preview-ad",
-    advertiserName: "North County Veterinary Hospital",
-    headline: "Compassionate local veterinary care",
-    body: "Wellness exams, vaccines, and preventive care for pets in our community.",
-    localArea: "North County Area",
-    landingUrl: "https://example.org",
-  };
+  const campaign = items[0];
+  if (!campaign) return null;
   if (hidden)
     return (
       <button
@@ -331,10 +155,10 @@ function LocalServices({ placement = "events_sidebar" }) {
       </button>
     );
   const visit = async () => {
-    if (campaign.id !== "preview-ad")
-      await fetch(`${COMMUNITY_API}/community/ads/${campaign.id}/click`, {
-        method: "POST",
-      }).catch(() => {});
+    await fetch(`${COMMUNITY_API}/community/ads/${campaign.id}/click`, {
+      method: "POST",
+      credentials: "include",
+    }).catch(() => {});
     window.open(campaign.landingUrl, "_blank", "noopener,noreferrer");
   };
   return (
@@ -370,6 +194,30 @@ function LocalServices({ placement = "events_sidebar" }) {
       </p>
     </aside>
   );
+}
+
+function AlertSignup({ category = null, locationArea = null }) {
+  const [channel, setChannel] = useState("email");
+  const [destination, setDestination] = useState("");
+  const [status, setStatus] = useState("");
+  const submit = async (event) => {
+    event.preventDefault();
+    setStatus("Saving your consent…");
+    try {
+      const response = await fetch(`${COMMUNITY_API}/alerts`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ channel, destination, category, locationArea }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Alert signup failed");
+      setStatus("Subscribed. You can unsubscribe from any alert message.");
+    } catch (error) {
+      setStatus(error.message);
+    }
+  };
+  return <form className="alert-signup" onSubmit={submit}><div className="panel-kicker">OPTIONAL ALERTS</div><h2>Stay informed</h2><p>Receive verified community updates for this category or area. LOSTPETS never uses alert activity for advertising.</p><label>Delivery<select value={channel} onChange={(event) => setChannel(event.target.value)}><option value="email">Email</option><option value="sms">Text message</option></select></label><label>{channel === "email" ? "Email address" : "Mobile number"}<input required type={channel === "email" ? "email" : "tel"} value={destination} onChange={(event) => setDestination(event.target.value)} /></label><button>Subscribe to alerts</button>{status ? <small role="status">{status}</small> : null}</form>;
 }
 
 export function DashboardCommunityTiles({ onNavigate }) {
@@ -428,18 +276,26 @@ function EventsCalendar({ events }) {
   );
 }
 
-export function CommunityEvents({ token, user }) {
+export function CommunityEvents({ token, user, initialSlug = "" }) {
   const {
     items: events,
     loading,
     error,
-  } = useCommunityData("/events", EVENT_FALLBACK, token);
+  } = useCommunityData("/events", token);
   const [query, setQuery] = useState(""),
     [category, setCategory] = useState(""),
     [area, setArea] = useState(""),
     [view, setView] = useState("list"),
     [selectedId, setSelectedId] = useState(null),
+    [directEvent, setDirectEvent] = useState(null),
     [showSubmit, setShowSubmit] = useState(false);
+  useEffect(() => {
+    if (!initialSlug) return;
+    fetch(`${COMMUNITY_API}/events/${encodeURIComponent(initialSlug)}`)
+      .then((response) => response.ok ? response.json() : Promise.reject(new Error("Event not found")))
+      .then(setDirectEvent)
+      .catch(() => setDirectEvent(null));
+  }, [initialSlug]);
   const filtered = useMemo(
     () =>
       events.filter(
@@ -453,9 +309,15 @@ export function CommunityEvents({ token, user }) {
       ),
     [events, query, category, area],
   );
-  const selected =
+  const selected = directEvent ||
     filtered.find((event) => event.id === (selectedId || filtered[0]?.id)) ||
     filtered[0];
+  useEffect(() => {
+    if (!selected) return;
+    document.title = `${selected.title} | LOSTPETS Community Events`;
+    setStructuredData("event", { "@context": "https://schema.org", "@type": "Event", name: selected.title, description: selected.description, startDate: selected.eventDate, endDate: selected.eventEndDate, eventAttendanceMode: "https://schema.org/OfflineEventAttendanceMode", location: { "@type": "Place", name: selected.locationName, address: { "@type": "PostalAddress", addressLocality: selected.city, addressRegion: selected.stateCode } }, organizer: { "@type": "Organization", name: selected.organizerName }, isAccessibleForFree: selected.isFree });
+    return () => setStructuredData("event", null);
+  }, [selected]);
   const areas = [...new Set(events.map((event) => event.locationArea))];
   return (
     <section className="community-surface">
@@ -528,8 +390,7 @@ export function CommunityEvents({ token, user }) {
           </div>
           {error && (
             <p className="community-notice">
-              Showing reviewed launch examples while the community database
-              connects.
+              Verified events could not be loaded. Please try again shortly.
             </p>
           )}
           {loading ? (
@@ -548,7 +409,7 @@ export function CommunityEvents({ token, user }) {
                     <button
                       key={event.id}
                       className={selected?.id === event.id ? "selected" : ""}
-                      onClick={() => setSelectedId(event.id)}
+                      onClick={() => { setDirectEvent(null); setSelectedId(event.id); window.history.replaceState({}, "", `/events/${event.slug}`); }}
                     >
                       <time>
                         <b>
@@ -577,12 +438,19 @@ export function CommunityEvents({ token, user }) {
                     </button>
                   );
                 })}
+                {!filtered.length && !error && (
+                  <div className="community-empty">
+                    <Icon name="calendar" />
+                    <b>No verified events match these filters.</b>
+                    <span>Try another category or general area.</span>
+                  </div>
+                )}
               </div>
               {selected && <EventDetail event={selected} />}
             </div>
           )}
         </main>
-        <LocalServices placement="events_sidebar" />
+        <div className="community-side"><AlertSignup category={category || null} locationArea={area || null}/><LocalServices placement="events_sidebar" /></div>
       </div>
       {showSubmit && (
         <EventSubmission
@@ -707,9 +575,10 @@ function EventSubmission({ token, user, onClose }) {
       setStatus("Submitting…");
       const response = await fetch(`${COMMUNITY_API}/events`, {
         method: "POST",
+        credentials: "include",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({
           ...form,
@@ -828,16 +697,25 @@ function EventSubmission({ token, user, onClose }) {
   );
 }
 
-export function PetResources({ token }) {
+export function PetResources({ token, user, initialSlug = "" }) {
   const {
     items: resources,
     loading,
     error,
-  } = useCommunityData("/resources", RESOURCE_FALLBACK, token);
+  } = useCommunityData("/resources", token);
   const [query, setQuery] = useState(""),
     [type, setType] = useState(""),
     [area, setArea] = useState(""),
-    [selectedId, setSelectedId] = useState(null);
+    [selectedId, setSelectedId] = useState(null),
+    [directResource, setDirectResource] = useState(null),
+    [showSubmit, setShowSubmit] = useState(false);
+  useEffect(() => {
+    if (!initialSlug) return;
+    fetch(`${COMMUNITY_API}/resources/${encodeURIComponent(initialSlug)}`)
+      .then((response) => response.ok ? response.json() : Promise.reject(new Error("Resource not found")))
+      .then(setDirectResource)
+      .catch(() => setDirectResource(null));
+  }, [initialSlug]);
   const filtered = useMemo(
     () =>
       resources.filter(
@@ -851,10 +729,16 @@ export function PetResources({ token }) {
       ),
     [resources, query, type, area],
   );
-  const selected =
+  const selected = directResource ||
     filtered.find(
       (resource) => resource.id === (selectedId || filtered[0]?.id),
     ) || filtered[0];
+  useEffect(() => {
+    if (!selected) return;
+    document.title = `${selected.name} | LOSTPETS Pet Support Resources`;
+    setStructuredData("resource", { "@context": "https://schema.org", "@type": "Organization", name: selected.organizationName, description: selected.description, areaServed: [selected.location?.city, selected.location?.county, selected.location?.stateCode].filter(Boolean).join(", "), url: selected.websiteUrl || undefined });
+    return () => setStructuredData("resource", null);
+  }, [selected]);
   const areas = [
     ...new Set(resources.map((resource) => resource.location.generalArea)),
   ];
@@ -871,10 +755,14 @@ export function PetResources({ token }) {
         </div>
         <button
           className="community-primary"
-          onClick={() => document.getElementById("resource-search")?.focus()}
+          onClick={() =>
+            user
+              ? setShowSubmit(true)
+              : document.getElementById("resource-search")?.focus()
+          }
         >
           <Icon name="search" />
-          Find help now
+          {user ? "Submit a resource" : "Find help now"}
         </button>
       </header>
       <div className="community-columns">
@@ -920,8 +808,7 @@ export function PetResources({ token }) {
           </nav>
           {error && (
             <p className="community-notice">
-              Showing reviewed launch examples while the resource database
-              connects.
+              Verified resources could not be loaded. Please try again shortly.
             </p>
           )}
           {loading ? (
@@ -936,7 +823,7 @@ export function PetResources({ token }) {
                   <button
                     key={resource.id}
                     className={selected?.id === resource.id ? "selected" : ""}
-                    onClick={() => setSelectedId(resource.id)}
+                    onClick={() => { setDirectResource(null); setSelectedId(resource.id); window.history.replaceState({}, "", `/resources/${resource.slug}`); }}
                   >
                     <span className="resource-symbol">
                       <Icon name="heart" />
@@ -953,14 +840,142 @@ export function PetResources({ token }) {
                     <Icon name="chevron" />
                   </button>
                 ))}
+                {!filtered.length && !error && (
+                  <div className="community-empty">
+                    <Icon name="heart" />
+                    <b>No verified resources match these filters.</b>
+                    <span>Try another service type or general area.</span>
+                  </div>
+                )}
               </div>
               {selected && <ResourceDetail resource={selected} />}
             </div>
           )}
         </main>
-        <LocalServices placement="resources_sidebar" />
+        <div className="community-side"><AlertSignup category={type || null} locationArea={area || null}/><LocalServices placement="resources_sidebar" /></div>
       </div>
+      {showSubmit && (
+        <ResourceSubmission
+          token={token}
+          onClose={() => setShowSubmit(false)}
+        />
+      )}
     </section>
+  );
+}
+
+function ResourceSubmission({ token, onClose }) {
+  const [form, setForm] = useState({
+    resourceType: "food_bank",
+    name: "",
+    description: "",
+    organizationName: "",
+    nonprofitStatus: true,
+    locationArea: "",
+    addressStreet: "",
+    city: "",
+    county: "",
+    stateCode: "",
+    contactPhone: "",
+    contactEmail: "",
+    websiteUrl: "",
+    weekdayHours: "",
+    requirementsDescription: "",
+    costDescription: "Free",
+    capacity: "",
+    languages: "English",
+  });
+  const [status, setStatus] = useState("");
+  const update = (key, value) => setForm((current) => ({ ...current, [key]: value }));
+  const submit = async (event) => {
+    event.preventDefault();
+    setStatus("Submitting for verification…");
+    const payload = {
+      resourceType: form.resourceType,
+      name: form.name,
+      description: form.description,
+      organizationName: form.organizationName,
+      nonprofitStatus: form.nonprofitStatus,
+      locationArea: form.locationArea,
+      addressStreet: form.addressStreet,
+      city: form.city,
+      county: form.county,
+      stateCode: form.stateCode,
+      contactPhone: form.contactPhone || undefined,
+      contactEmail: form.contactEmail || undefined,
+      websiteUrl: form.websiteUrl || undefined,
+      socialMedia: {},
+      operations: { weekdayHours: form.weekdayHours },
+      eligibility: {
+        hasRequirements: Boolean(form.requirementsDescription),
+        requirementsDescription: form.requirementsDescription || "No requirements listed",
+        requiresRegistration: false,
+      },
+      offerings: { [form.resourceType]: true },
+      cost: {
+        isFree: form.costDescription.trim().toLowerCase() === "free",
+        donationBased: false,
+        slidingScale: false,
+        costDescription: form.costDescription,
+      },
+      capacity: form.capacity,
+      languagesServed: form.languages
+        .split(",")
+        .map((value) => value.trim())
+        .filter(Boolean),
+      accessibility: {},
+    };
+    try {
+      const response = await fetch(`${COMMUNITY_API}/resources`, {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify(payload),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Submission failed");
+      setStatus("Resource submitted. LOSTPETS will verify it before publication.");
+    } catch (caught) {
+      setStatus(caught.message);
+    }
+  };
+  return (
+    <div className="community-modal" role="dialog" aria-modal="true" aria-labelledby="resource-submit-title">
+      <div className="modal-head">
+        <div>
+          <h2 id="resource-submit-title">Submit a pet support resource</h2>
+          <p>Only accurate nonprofit and approved community-service listings are published.</p>
+        </div>
+        <button onClick={onClose} aria-label="Close resource submission">×</button>
+      </div>
+      <form onSubmit={submit}>
+        <div className="form-grid">
+          <label>Resource type<select value={form.resourceType} onChange={(event) => update("resourceType", event.target.value)}>{Object.entries(RESOURCE_LABELS).map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+          <label>Program name<input required minLength="3" value={form.name} onChange={(event) => update("name", event.target.value)} /></label>
+          <label className="wide">What help is provided?<textarea required minLength="10" value={form.description} onChange={(event) => update("description", event.target.value)} /></label>
+          <label>Organization name<input required value={form.organizationName} onChange={(event) => update("organizationName", event.target.value)} /></label>
+          <label>Nonprofit status<select value={String(form.nonprofitStatus)} onChange={(event) => update("nonprofitStatus", event.target.value === "true")}><option value="true">Verified nonprofit</option><option value="false">Government or approved partner</option></select></label>
+          <label>General area<input required value={form.locationArea} onChange={(event) => update("locationArea", event.target.value)} /></label>
+          <label>Street or cross streets<input value={form.addressStreet} onChange={(event) => update("addressStreet", event.target.value)} /></label>
+          <label>City<input required value={form.city} onChange={(event) => update("city", event.target.value)} /></label>
+          <label>County<input required value={form.county} onChange={(event) => update("county", event.target.value)} /></label>
+          <label>State code<input required maxLength="2" pattern="[A-Za-z]{2}" value={form.stateCode} onChange={(event) => update("stateCode", event.target.value.toUpperCase())} /></label>
+          <label>Phone<input type="tel" value={form.contactPhone} onChange={(event) => update("contactPhone", event.target.value)} /></label>
+          <label>Email<input type="email" value={form.contactEmail} onChange={(event) => update("contactEmail", event.target.value)} /></label>
+          <label>Website<input type="url" value={form.websiteUrl} onChange={(event) => update("websiteUrl", event.target.value)} /></label>
+          <label>Weekday hours<input value={form.weekdayHours} onChange={(event) => update("weekdayHours", event.target.value)} /></label>
+          <label>Cost<input required value={form.costDescription} onChange={(event) => update("costDescription", event.target.value)} /></label>
+          <label>Capacity or availability<input value={form.capacity} onChange={(event) => update("capacity", event.target.value)} /></label>
+          <label className="wide">Eligibility requirements<input value={form.requirementsDescription} onChange={(event) => update("requirementsDescription", event.target.value)} /></label>
+          <label className="wide">Languages, comma separated<input value={form.languages} onChange={(event) => update("languages", event.target.value)} /></label>
+        </div>
+        {status ? <p className="form-status" role="status">{status}</p> : null}
+        <div className="modal-actions"><button type="button" className="secondary-action" onClick={onClose}>Cancel</button><button className="community-primary">Submit for verification</button></div>
+      </form>
+    </div>
   );
 }
 
@@ -1061,28 +1076,22 @@ export function CommunityOperations({ token }) {
     resources: "/admin/resources/pending",
     organizations: "/admin/organizations/pending",
     campaigns: "/admin/advertisers",
+    appeals: "/admin/appeals",
   }[tab];
   useEffect(() => {
     fetch(`${COMMUNITY_API}${endpoint}`, {
-      headers: { Authorization: `Bearer ${token}` },
+      credentials: "include",
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
     })
       .then(async (response) => {
         if (!response.ok) throw new Error("Admin queue unavailable");
         return response.json();
       })
       .then((payload) => setItems(payload))
-      .catch(() =>
-        setItems(
-          tab === "events"
-            ? EVENT_FALLBACK.map((value) => ({ ...value, status: "pending" }))
-            : tab === "resources"
-              ? RESOURCE_FALLBACK.map((value) => ({
-                  ...value,
-                  status: "pending_verification",
-                }))
-              : [],
-        ),
-      );
+      .catch(() => {
+        setItems([]);
+        setStatus("The moderation queue could not be loaded. Try again shortly.");
+      });
   }, [endpoint, tab, token]);
   const selected =
     items.find((item) => item.id === (selectedId || items[0]?.id)) || items[0];
@@ -1096,13 +1105,16 @@ export function CommunityOperations({ token }) {
           ? `/admin/resources/${selected.id}/verify`
           : tab === "organizations"
             ? `/admin/organizations/${selected.id}/review`
+            : tab === "appeals"
+              ? `/admin/appeals/${selected.id}/review`
             : `/admin/advertisers/${selected.id}/review`;
     try {
       const response = await fetch(`${COMMUNITY_API}${route}`, {
         method: "POST",
+        credentials: "include",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({ decision, notes }),
       });
@@ -1132,6 +1144,7 @@ export function CommunityOperations({ token }) {
           ["resources", "Resources"],
           ["organizations", "Organizations"],
           ["campaigns", "Local Services"],
+          ["appeals", "Appeals"],
         ].map(([value, label]) => (
           <button
             key={value}
@@ -1245,11 +1258,18 @@ export function CommunityOperations({ token }) {
               </label>
               {status && <p className="form-status">{status}</p>}
               <div className="review-actions">
-                <button onClick={() => decide("approved")}>Approve</button>
-                <button onClick={() => decide("needs_changes")}>
-                  Request changes
-                </button>
-                <button onClick={() => decide("rejected")}>Reject</button>
+                {tab === "appeals" ? (
+                  <>
+                    <button onClick={() => decide("overturned")}>Overturn decision</button>
+                    <button onClick={() => decide("upheld")}>Uphold decision</button>
+                  </>
+                ) : (
+                  <>
+                    <button onClick={() => decide("approved")}>Approve</button>
+                    <button onClick={() => decide("needs_changes")}>Request changes</button>
+                    <button onClick={() => decide("rejected")}>Reject</button>
+                  </>
+                )}
               </div>
             </>
           ) : (

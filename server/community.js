@@ -261,19 +261,37 @@ const reviewInput = z.object({
   decision: z.enum(["approved", "needs_changes", "rejected"]),
   notes: z.string().trim().min(2).max(1200).transform(stripMarkup),
 });
+const appealInput = z.object({
+  entityType: z.enum(["event", "resource", "organization", "campaign"]),
+  entityId: z.string().uuid(),
+  reason: plainText(2000).pipe(z.string().min(20)),
+});
+const appealReviewInput = z.object({
+  decision: z.enum(["upheld", "overturned"]),
+  notes: plainText(2000),
+});
+const contentSourceInput = z.object({
+  name: plainText(180),
+  sourceType: z.enum(["government", "nonprofit", "shelter", "veterinary_partner", "manual"]),
+  baseUrl: optionalUrl,
+  jurisdictionId: z.string().uuid().nullable().optional(),
+  termsReviewed: z.boolean(),
+});
 const alertInput = z.object({
   channel: z.enum(["email", "sms"]),
   destination: z.string().trim().min(5).max(254),
   category: z.string().trim().max(60).nullable().optional(),
   locationArea: z.string().trim().max(160).nullable().optional(),
+}).superRefine((value, context) => {
+  if (value.channel === "email" && !z.string().email().safeParse(value.destination).success) context.addIssue({ code: "custom", path: ["destination"], message: "Enter a valid email address" });
+  if (value.channel === "sms" && !/^\+?[1-9]\d{7,14}$/.test(value.destination.replace(/[\s().-]/g, ""))) context.addIssue({ code: "custom", path: ["destination"], message: "Enter a valid phone number with country code" });
 });
 const organizationVerificationInput = z.object({
   nonprofitStatus: z.boolean(),
   ein: z
-    .string()
-    .trim()
-    .regex(/^\d{2}-?\d{7}$/)
-    .optional(),
+    .union([z.literal(""),z.string().trim().regex(/^\d{2}-?\d{7}$/)])
+    .optional()
+    .transform((value)=>value || undefined),
   websiteUrl: z.string().trim().url().max(2000),
   phoneConfirmed: z.literal(true),
 });
@@ -294,6 +312,7 @@ const campaignInput = z
     startsAt: z.string().datetime(),
     endsAt: z.string().datetime(),
     compliance: z.record(z.string(), z.boolean()).default({}),
+    advertiserAgreementAccepted: z.boolean().optional(),
   })
   .refine((value) => new Date(value.endsAt) > new Date(value.startsAt), {
     path: ["endsAt"],
@@ -369,7 +388,7 @@ async function decryptContact(pool, table, id, key, columns) {
   );
 }
 
-export function createCommunityRouter({ pool, auth }) {
+export function createCommunityRouter({ pool, auth, stripe = null }) {
   const router = express.Router();
   const dataKey = process.env.COMMUNITY_DATA_KEY || "";
 
@@ -844,6 +863,47 @@ export function createCommunityRouter({ pool, auth }) {
     }),
   );
 
+  router.delete(
+    "/alerts",
+    validate(alertInput),
+    asyncRoute(async (req, res) => {
+      const f = req.input;
+      const digest = crypto
+        .createHash("sha256")
+        .update(`${f.channel}:${f.destination.toLowerCase()}`)
+        .digest("hex");
+      await pool.query(
+        `UPDATE community_alert_subscriptions SET unsubscribed_at=now() WHERE channel=$1 AND destination_hash=$2 AND category IS NOT DISTINCT FROM $3 AND location_area IS NOT DISTINCT FROM $4`,
+        [f.channel, digest, f.category || null, f.locationArea || null],
+      );
+      res.sendStatus(204);
+    }),
+  );
+
+  router.post(
+    "/events/:id/subscribe",
+    validate(alertInput),
+    asyncRoute(async (req, res) => {
+      if (!dataKey)
+        return res.status(503).json({ error: "Alert encryption is not configured" });
+      const event = (
+        await pool.query(
+          "SELECT category,location_area FROM community_events WHERE (id::text=$1 OR slug=$1) AND status='published'",
+          [req.params.id],
+        )
+      ).rows[0];
+      if (!event) return res.sendStatus(404);
+      const f = req.input;
+      const digest = crypto.createHash("sha256").update(`${f.channel}:${f.destination.toLowerCase()}`).digest("hex");
+      const cipher = await encrypted(pool, f.destination, dataKey);
+      await pool.query(
+        `INSERT INTO community_alert_subscriptions (channel,destination_hash,destination_ciphertext,category,location_area) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (channel,destination_hash,category,location_area) DO UPDATE SET unsubscribed_at=NULL,consented_at=now()`,
+        [f.channel,digest,cipher,event.category,event.location_area],
+      );
+      res.status(201).json({ status: "subscribed" });
+    }),
+  );
+
   router.get(
     "/community/ads",
     asyncRoute(async (req, res) => {
@@ -851,7 +911,7 @@ export function createCommunityRouter({ pool, auth }) {
         ? String(req.query.placement)
         : "dashboard_sidebar";
       const result = await pool.query(
-        "SELECT * FROM advertiser_campaigns WHERE status='active' AND starts_at<=now() AND ends_at>now() AND $1=ANY(placement) ORDER BY created_at LIMIT 10",
+        "SELECT * FROM advertiser_campaigns WHERE status='active' AND starts_at<=now() AND ends_at>now() AND $1=ANY(placement) ORDER BY impressions_total ASC,created_at ASC LIMIT 1",
         [placement],
       );
       if (result.rows.length)
@@ -908,6 +968,37 @@ export function createCommunityRouter({ pool, auth }) {
   );
 
   router.post(
+    "/advertisers/campaigns",
+    auth,
+    validate(campaignInput),
+    asyncRoute(async (req, res) => {
+      const f = req.input;
+      if (f.advertiserAgreementAccepted !== true) return res.status(400).json({ error: "Advertiser agreement acceptance is required" });
+      if (!["truthfulClaims","noBehavioralTargeting","licensedWhereRequired"].every((key)=>f.compliance[key] === true)) return res.status(400).json({ error: "All advertising compliance certifications are required" });
+      const configuredRate = Number(process.env.AD_MONTHLY_RATE_CENTS || 0);
+      if (!Number.isInteger(configuredRate) || configuredRate <= 0) return res.status(503).json({ error: "Advertising pricing is not configured" });
+      const result = await pool.query(
+        `INSERT INTO advertiser_campaigns (owner_user_id,advertiser_name,category,local_area,headline,body,image_url,landing_url,placement,monthly_rate_cents,creative_width,creative_height,creative_bytes,starts_at,ends_at,compliance,status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'pending') RETURNING id,status`,
+        [req.user.sub,f.advertiserName,f.category,f.localArea,f.headline,f.body,f.imageUrl,f.landingUrl,f.placement,configuredRate,f.creativeWidth,f.creativeHeight,f.creativeBytes,f.startsAt,f.endsAt,f.compliance],
+      );
+      res.status(201).json(result.rows[0]);
+    }),
+  );
+
+  router.post(
+    "/advertisers/campaigns/:id/checkout",
+    auth,
+    asyncRoute(async (req, res) => {
+      if (!stripe || !process.env.STRIPE_AD_PRICE_ID) return res.status(503).json({ error: "Billing is not configured" });
+      const campaign = (await pool.query("SELECT id,advertiser_name FROM advertiser_campaigns WHERE id=$1 AND owner_user_id=$2 AND billing_status IN ('not_started','checkout_pending')", [req.params.id,req.user.sub])).rows[0];
+      if (!campaign) return res.sendStatus(404);
+      const session = await stripe.checkout.sessions.create({ mode: "subscription", line_items: [{ price: process.env.STRIPE_AD_PRICE_ID, quantity: 1 }], success_url: `${process.env.APP_URL || "http://localhost:8787"}/?billing=success`, cancel_url: `${process.env.APP_URL || "http://localhost:8787"}/?billing=canceled`, client_reference_id: campaign.id, metadata: { campaignId: campaign.id }, subscription_data: { metadata: { campaignId: campaign.id } } });
+      await pool.query("UPDATE advertiser_campaigns SET billing_status='checkout_pending',updated_at=now() WHERE id=$1", [campaign.id]);
+      res.json({ checkoutUrl: session.url });
+    }),
+  );
+
+  router.post(
     "/organizations/verification",
     auth,
     validate(organizationVerificationInput),
@@ -928,6 +1019,98 @@ export function createCommunityRouter({ pool, auth }) {
         ],
       );
       res.status(201).json(result.rows[0]);
+    }),
+  );
+
+  router.post(
+    "/appeals",
+    auth,
+    validate(appealInput),
+    asyncRoute(async (req, res) => {
+      const ownership = { event: ["community_events","submitted_by"], resource: ["pet_resources","submitted_by"], campaign: ["advertiser_campaigns","owner_user_id"] }[req.input.entityType];
+      let ownsEntity = false;
+      if (req.input.entityType === "organization") ownsEntity = req.user.organizationId === req.input.entityId;
+      else if (ownership) {
+        const [table,column] = ownership;
+        const result = await pool.query(`SELECT 1 FROM ${table} WHERE id=$1 AND ${column}=$2`, [req.input.entityId, req.user.sub]);
+        ownsEntity = result.rowCount > 0;
+      }
+      if (!ownsEntity && req.user.role !== "Platform Admin") return res.status(403).json({ error: "You may appeal only a decision on your own submission" });
+      const result = await pool.query(
+        `INSERT INTO moderation_appeals (entity_type,entity_id,appellant_user_id,reason) VALUES ($1,$2,$3,$4) RETURNING id,status`,
+        [req.input.entityType, req.input.entityId, req.user.sub, req.input.reason],
+      );
+      res.status(201).json(result.rows[0]);
+    }),
+  );
+
+  router.get(
+    "/my/community-submissions",
+    auth,
+    asyncRoute(async (req, res) => {
+      const result = await pool.query(
+        `SELECT id,'event' entity_type,title,status,review_notes FROM community_events WHERE submitted_by=$1
+         UNION ALL SELECT id,'resource' entity_type,name title,status,review_notes FROM pet_resources WHERE submitted_by=$1
+         UNION ALL SELECT id,'campaign' entity_type,advertiser_name title,status,'' review_notes FROM advertiser_campaigns WHERE owner_user_id=$1
+         UNION ALL SELECT o.id,'organization' entity_type,o.name title,ov.status,ov.review_notes FROM organizations o JOIN organization_verifications ov ON ov.organization_id=o.id WHERE o.id=$2
+         ORDER BY title`,
+        [req.user.sub, req.user.organizationId || null],
+      );
+      res.json(result.rows.map((row)=>({id:row.id,entityType:row.entity_type,title:row.title,status:row.status,reviewNotes:row.review_notes})));
+    }),
+  );
+
+  router.get(
+    "/admin/appeals",
+    auth,
+    adminOnly,
+    asyncRoute(async (_req, res) => {
+      const result = await pool.query("SELECT id,entity_type,entity_id,reason,status,created_at FROM moderation_appeals WHERE status IN ('pending','under_review') ORDER BY created_at LIMIT 200");
+      res.json(result.rows.map((row) => ({ id: row.id, entityType: row.entity_type, entityId: row.entity_id, title: `${row.entity_type[0].toUpperCase()}${row.entity_type.slice(1)} appeal`, reason: row.reason, status: row.status, createdAt: row.created_at })));
+    }),
+  );
+
+  router.post(
+    "/admin/appeals/:id/review",
+    auth,
+    adminOnly,
+    validate(appealReviewInput),
+    asyncRoute(async (req, res) => {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const result = await client.query("UPDATE moderation_appeals SET status=$1,decision_notes=$2,assigned_admin_id=$3,decided_at=now() WHERE id=$4 AND status IN ('pending','under_review') RETURNING id,entity_type,entity_id", [req.input.decision, req.input.notes, req.user.sub, req.params.id]);
+        if (!result.rowCount) { await client.query("ROLLBACK"); return res.sendStatus(404); }
+        const appeal=result.rows[0];
+        if (req.input.decision === "overturned") {
+          const target = { event:["community_events","pending"], resource:["pet_resources","pending_verification"], organization:["organization_verifications","pending"], campaign:["advertiser_campaigns","pending"] }[appeal.entity_type];
+          await client.query(`UPDATE ${target[0]} SET status=$1 WHERE ${appeal.entity_type === "organization" ? "organization_id" : "id"}=$2`,[target[1],appeal.entity_id]);
+        }
+        await client.query("INSERT INTO community_moderation_audit (entity_type,entity_id,action,actor_user_id,notes) VALUES ($1,$2,$3,$4,$5)",[appeal.entity_type,appeal.entity_id,`appeal_${req.input.decision}`,req.user.sub,req.input.notes]);
+        await client.query("COMMIT");
+        res.json({ id: appeal.id, status: req.input.decision });
+      } catch(error) { await client.query("ROLLBACK"); throw error; } finally { client.release(); }
+    }),
+  );
+
+  router.get(
+    "/admin/content-sources",
+    auth,
+    adminOnly,
+    asyncRoute(async (_req, res) => {
+      const result = await pool.query(`SELECT cs.id,cs.name,cs.source_type,cs.base_url,cs.active,cs.terms_reviewed_at,j.state_code,j.county_name FROM content_sources cs LEFT JOIN jurisdictions j ON j.id=cs.jurisdiction_id ORDER BY cs.name`);
+      res.json(result.rows.map((row) => ({ id: row.id, name: row.name, sourceType: row.source_type, baseUrl: row.base_url, active: row.active, termsReviewedAt: row.terms_reviewed_at, stateCode: row.state_code, county: row.county_name })));
+    }),
+  );
+
+  router.post(
+    "/admin/content-sources",
+    auth,
+    adminOnly,
+    validate(contentSourceInput),
+    asyncRoute(async (req, res) => {
+      const result = await pool.query(`INSERT INTO content_sources (name,source_type,base_url,jurisdiction_id,terms_reviewed_at) VALUES ($1,$2,$3,$4,CASE WHEN $5 THEN now() ELSE NULL END) RETURNING id`, [req.input.name, req.input.sourceType, req.input.baseUrl, req.input.jurisdictionId || null, req.input.termsReviewed]);
+      res.status(201).json({ id: result.rows[0].id, status: "ready" });
     }),
   );
 
@@ -1124,12 +1307,12 @@ export function createCommunityRouter({ pool, auth }) {
     validate(reviewInput),
     asyncRoute(async (req, res) => {
       const status = {
-        approved: "active",
+        approved: "approved",
         needs_changes: "needs_changes",
         rejected: "rejected",
       }[req.input.decision];
       const result = await pool.query(
-        "UPDATE advertiser_campaigns SET status=$1,reviewed_by=$2,reviewed_at=now(),updated_at=now() WHERE id=$3 RETURNING id",
+        "UPDATE advertiser_campaigns SET status=CASE WHEN $1='approved' AND billing_status='active' THEN 'active' ELSE $1 END,reviewed_by=$2,reviewed_at=now(),updated_at=now() WHERE id=$3 RETURNING id,status",
         [status, req.user.sub, req.params.id],
       );
       if (!result.rowCount) return res.sendStatus(404);
@@ -1143,7 +1326,7 @@ export function createCommunityRouter({ pool, auth }) {
           req.input.notes,
         ],
       );
-      res.json({ id: req.params.id, status });
+      res.json({ id: req.params.id, status: result.rows[0].status });
     }),
   );
 
@@ -1189,4 +1372,7 @@ export const communitySchemas = {
   reviewInput,
   alertInput,
   organizationVerificationInput,
+  appealInput,
+  appealReviewInput,
+  contentSourceInput,
 };

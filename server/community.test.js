@@ -133,3 +133,30 @@ test("community schema is structurally isolated from recovery cases", () => {
     false,
   );
 });
+
+test("alert consent validates the destination for its selected channel", () => {
+  assert.equal(communitySchemas.alertInput.safeParse({ channel: "email", destination: "not-email" }).success, false);
+  assert.equal(communitySchemas.alertInput.safeParse({ channel: "email", destination: "person@example.org" }).success, true);
+  assert.equal(communitySchemas.alertInput.safeParse({ channel: "sms", destination: "+1 415 555 0123" }).success, true);
+});
+
+test("appeals require meaningful reasons and known entity types", () => {
+  const entityId = "0d6df7d2-803b-4c8e-99bb-7bdca8b96236";
+  assert.equal(communitySchemas.appealInput.safeParse({ entityType: "resource", entityId, reason: "Too short" }).success, false);
+  assert.equal(communitySchemas.appealInput.safeParse({ entityType: "resource", entityId, reason: "The decision overlooked the current verification record." }).success, true);
+});
+
+test("authoritative sources cannot be registered without terms review status", () => {
+  assert.equal(communitySchemas.contentSourceInput.safeParse({ name: "County Animal Services", sourceType: "government", baseUrl: "https://county.example.gov" }).success, false);
+  assert.equal(communitySchemas.contentSourceInput.safeParse({ name: "County Animal Services", sourceType: "government", baseUrl: "https://county.example.gov", termsReviewed: true }).success, true);
+});
+
+test("campaign creative constraints reject unsupported formats", () => {
+  const campaign = { advertiserName:"Clinic", category:"veterinary_clinic", localArea:"County", headline:"Local care", body:"Appointments available", landingUrl:"https://clinic.example.com", placement:["events_sidebar"], monthlyRateCents:1000, creativeWidth:728, creativeHeight:90, creativeBytes:200000, startsAt:"2026-09-01T00:00:00.000Z", endsAt:"2026-10-01T00:00:00.000Z", compliance:{truthfulClaims:true} };
+  assert.equal(communitySchemas.campaignInput.safeParse(campaign).success, false);
+});
+
+test("repository contains no shipped demonstration listings", () => {
+  const source = fs.readFileSync(new URL("../src/community.jsx", import.meta.url), "utf8");
+  assert.equal(/EVENT_FALLBACK|RESOURCE_FALLBACK|example\.org/.test(source), false);
+});

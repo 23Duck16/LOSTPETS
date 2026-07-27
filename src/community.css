@@ -20,6 +20,7 @@
 .view-switch button.active{background:#fff;color:#102a43;box-shadow:0 1px 4px #0a29441c}
 .community-notice{padding:10px 13px;border-left:3px solid #d8a02e;background:#fff9e9;color:#5c4b20!important;font-size:12px!important}
 .community-loading{padding:40px;text-align:center;color:var(--muted)}
+.community-empty{display:grid;place-items:center;gap:8px;padding:42px 20px;text-align:center;color:#6b7f90}.community-empty .ui-icon{width:30px;height:30px}.community-empty b{color:#29475d}.community-empty span{font-size:12px}
 .community-workspace{display:grid;grid-template-columns:minmax(300px,.82fr) minmax(390px,1.18fr);min-height:550px;border:1px solid var(--line);background:#fff}
 .listing-rail{border-right:1px solid var(--line);max-height:720px;overflow:auto}
 .listing-rail>button{display:grid;width:100%;grid-template-columns:minmax(0,1fr) auto;gap:12px;padding:19px;text-align:left;background:#fff;color:var(--ink);border-bottom:1px solid var(--line)}
@@ -50,6 +51,7 @@
 .resource-rail>button{grid-template-columns:36px minmax(0,1fr) auto}
 .resource-symbol,.queue-icon{display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:#e5f1f0;color:#15756f}
 .local-services{position:static!important;top:auto!important;bottom:auto!important;width:auto!important;padding:0!important;background:transparent!important;color:var(--ink)!important;overflow:visible!important}
+.community-side{display:grid;align-content:start;gap:18px}.alert-signup{padding:19px;background:#fff;border:1px solid var(--line);color:var(--ink)}.alert-signup h2{margin:5px 0 7px;font-size:17px}.alert-signup p{margin:0 0 14px!important;color:#64798a!important;font-size:11px!important;line-height:1.55!important}.alert-signup label{display:block;margin:10px 0;color:#3b566a;font-size:11px;font-weight:700}.alert-signup input,.alert-signup select{margin-top:5px!important;background:#fff!important;color:var(--ink)!important;border:1px solid #c5d0d8!important}.alert-signup button{width:100%;padding:10px;background:#12304a;color:#fff;font-weight:750}.alert-signup small{display:block;margin-top:9px;color:#456b78;line-height:1.45}
 .local-services-heading{display:flex;align-items:center;justify-content:space-between;margin-bottom:9px}
 .local-services-heading h2{margin:0;font-size:13px;letter-spacing:.01em}
 .local-services-heading button,.show-services{background:transparent;color:#536b7e;font-size:11px;text-decoration:underline}

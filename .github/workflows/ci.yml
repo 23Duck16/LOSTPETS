@@ -1,0 +1,39 @@
+name: Production validation
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: lostpets_test
+          POSTGRES_USER: lostpets
+          POSTGRES_PASSWORD: lostpets_test_password
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U lostpets -d lostpets_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://lostpets:lostpets_test_password@127.0.0.1:5432/lostpets_test
+      JWT_SECRET: ci-only-secret-at-least-32-characters-long
+      COMMUNITY_DATA_KEY: ci-only-data-key-at-least-32-characters
+      NODE_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm run db:migrate
+      - run: npm test
+      - run: npm run build
+      - run: npm audit --audit-level=high
+      - run: docker build -t lostpets:${{ github.sha }} .

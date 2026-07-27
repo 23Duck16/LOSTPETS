@@ -19,9 +19,16 @@ const roles = [
   "Animal Control",
   "Community Volunteer",
 ];
+const organizationRoles = new Set([
+  "Shelter Staff",
+  "Veterinarian",
+  "Police Officer",
+  "Animal Control",
+]);
 const call = async (path, opts = {}, token) => {
   const r = await fetch(API + path, {
     ...opts,
+    credentials: "include",
     headers: {
       "Content-Type": "application/json",
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -38,18 +45,30 @@ function Auth({ onAuth }) {
       email: "",
       password: "",
       role: "Pet Owner",
+      organizationName: "",
+      mfaCode: "",
     }),
     [err, setErr] = useState("");
   const submit = async (e) => {
     e.preventDefault();
     try {
       setErr("");
-      onAuth(
-        await call(`/auth/${mode}`, {
+      if (mode === "mfa") {
+        onAuth(await call("/auth/mfa/login", { method: "POST", body: JSON.stringify({ code: form.mfaCode }) }));
+      } else if (mode === "reset") {
+        const result = await call("/auth/password-reset/request", {
           method: "POST",
-          body: JSON.stringify(form),
-        }),
-      );
+          body: JSON.stringify({ email: form.email }),
+        });
+        setErr(result.status);
+      } else {
+        const result = await call(`/auth/${mode}`, {
+            method: "POST",
+            body: JSON.stringify(form),
+          });
+        if (result.mfaRequired) setMode("mfa");
+        else onAuth(result);
+      }
     } catch (e) {
       setErr(e.message);
     }
@@ -84,7 +103,7 @@ function Auth({ onAuth }) {
       </section>
       <form className="terminal" onSubmit={submit}>
         <p className="terminalLabel">SECURE ACCESS TERMINAL</p>
-        <h2>{mode === "register" ? "Create access" : "Authorized sign-in"}</h2>
+        <h2>{mode === "register" ? "Create access" : mode === "reset" ? "Reset password" : mode === "mfa" ? "Verify sign-in" : "Authorized sign-in"}</h2>
         {mode === "register" && (
           <>
             <label>
@@ -107,9 +126,22 @@ function Auth({ onAuth }) {
                 ))}
               </select>
             </label>
+            {organizationRoles.has(form.role) ? (
+              <label>
+                Organization or agency
+                <input
+                  required
+                  value={form.organizationName}
+                  onChange={(e) =>
+                    setForm({ ...form, organizationName: e.target.value })
+                  }
+                  placeholder="Official organization name"
+                />
+              </label>
+            ) : null}
           </>
         )}
-        <label>
+        {mode !== "mfa" ? <label>
           Email
           <input
             required
@@ -118,8 +150,8 @@ function Auth({ onAuth }) {
             onChange={(e) => setForm({ ...form, email: e.target.value })}
             placeholder="you@agency.gov"
           />
-        </label>
-        <label>
+        </label> : null}
+        {mode !== "reset" && mode !== "mfa" ? <label>
           Password
           <input
             required
@@ -129,25 +161,51 @@ function Auth({ onAuth }) {
             onChange={(e) => setForm({ ...form, password: e.target.value })}
             placeholder="At least 12 characters"
           />
-        </label>
+        </label> : null}
+        {mode === "mfa" ? <label>Authenticator or recovery code<input required autoComplete="one-time-code" value={form.mfaCode} onChange={(event) => setForm({ ...form, mfaCode: event.target.value })} placeholder="6-digit code" /></label> : null}
         {err && <p className="error">{err}</p>}
         <button>
-          {mode === "register" ? "Enter Recovery Grid" : "Sign in to grid"}
+          {mode === "register" ? "Enter Recovery Grid" : mode === "reset" ? "Send reset instructions" : mode === "mfa" ? "Verify and sign in" : "Sign in to grid"}
         </button>
-        <p className="switch">
+        {mode !== "mfa" ? <p className="switch">
           {mode === "register" ? "Already registered?" : "New to the grid?"}{" "}
           <a
             onClick={() => setMode(mode === "register" ? "login" : "register")}
           >
             {mode === "register" ? "Sign in" : "Create access"}
           </a>
-        </p>
+        </p> : null}
+        {mode === "login" ? <p className="switch"><a onClick={() => setMode("reset")}>Forgot your password?</a></p> : null}
+        {mode === "reset" ? <p className="switch"><a onClick={() => setMode("login")}>Return to sign in</a></p> : null}
       </form>
     </main>
   );
 }
 
+function AccountAction({ type }) {
+  const token = new URLSearchParams(window.location.search).get("token") || "";
+  const [password, setPassword] = useState("");
+  const [status, setStatus] = useState(type === "verify" ? "Verifying your email…" : "");
+  useEffect(() => {
+    if (type !== "verify") return;
+    call("/auth/email/verify", { method: "POST", body: JSON.stringify({ token }) })
+      .then((result) => setStatus(result.status))
+      .catch((error) => setStatus(error.message));
+  }, [token, type]);
+  const reset = async (event) => {
+    event.preventDefault();
+    try {
+      const result = await call("/auth/password-reset/complete", { method: "POST", body: JSON.stringify({ token, password }) });
+      setStatus(result.status);
+    } catch (error) {
+      setStatus(error.message);
+    }
+  };
+  return <main className="auth"><section className="intro"><BrandLockup className="auth-brand"/><p className="official">LOSTPETS ACCOUNT SECURITY</p><h1>{type === "verify" ? "Confirming your identity." : "Choose a new password."}</h1><p>Account security protects owners, partners, and every recovery record.</p></section><form className="terminal" onSubmit={reset}><h2>{type === "verify" ? "Email verification" : "Password reset"}</h2>{type === "reset" ? <label>New password<input required minLength="12" type="password" value={password} onChange={(event) => setPassword(event.target.value)} /></label> : null}{type === "reset" ? <button>Update password</button> : null}<p className="form-status" role="status">{status}</p><p className="switch"><a href="/">Return to LOSTPETS sign in</a></p></form></main>;
+}
+
 function PublicCommunityPortal({ page }) {
+  const initialSlug = window.location.pathname.split("/").filter(Boolean)[1] || "";
   useEffect(() => {
     document.title =
       page === "events"
@@ -164,6 +222,13 @@ function PublicCommunityPortal({ page }) {
       document.head.append(meta);
     }
     meta.content = description;
+    let canonical = document.querySelector('link[rel="canonical"]');
+    if (!canonical) {
+      canonical = document.createElement("link");
+      canonical.rel = "canonical";
+      document.head.append(canonical);
+    }
+    canonical.href = `${window.location.origin}${window.location.pathname}`;
   }, [page]);
   return (
     <div className="public-community-shell">
@@ -179,9 +244,10 @@ function PublicCommunityPortal({ page }) {
             Pet Support Resources
           </a>
           <a href="/">Recovery Grid Sign In</a>
+          <a href="/advertise">Advertise</a>
         </nav>
       </header>
-      <main>{page === "events" ? <CommunityEvents /> : <PetResources />}</main>
+      <main>{page === "events" ? <CommunityEvents initialSlug={initialSlug} /> : <PetResources initialSlug={initialSlug} />}</main>
       <footer>
         <BrandLockup compact />
         <p>
@@ -192,29 +258,40 @@ function PublicCommunityPortal({ page }) {
     </div>
   );
 }
+
+function Advertise() {
+  const [form,setForm]=useState({advertiserName:"",category:"veterinary_clinic",localArea:"",headline:"",body:"",landingUrl:"",imageUrl:"",placement:["events_sidebar","resources_sidebar"],monthlyRateCents:0,creativeWidth:300,creativeHeight:250,creativeBytes:1,startsAt:new Date().toISOString(),endsAt:new Date(Date.now()+30*24*60*60*1000).toISOString(),compliance:{truthfulClaims:true,noBehavioralTargeting:true,licensedWhereRequired:true},advertiserAgreementAccepted:false});
+  const [status,setStatus]=useState("");
+  useEffect(() => { document.title = "Advertise Local Pet Services | LOSTPETS"; }, []);
+  const submit=async(event)=>{event.preventDefault();try{setStatus("Creating campaign…");const campaign=await call("/advertisers/campaigns",{method:"POST",body:JSON.stringify(form)});const checkout=await call(`/advertisers/campaigns/${campaign.id}/checkout`,{method:"POST"});window.location.assign(checkout.checkoutUrl);}catch(error){setStatus(error.message);}};
+  return <main className="auth"><section className="intro"><BrandLockup className="auth-brand"/><p className="official">LOCAL PET SERVICES</p><h1>Reach communities.<br/><em>Protect their trust.</em></h1><p>Clearly labeled sponsorships with equal rotation, aggregate reporting, and no recovery-case or behavioral targeting.</p></section><form className="terminal" onSubmit={submit}><h2>Create a sponsored campaign</h2><p>You must sign in before checkout. Every campaign also requires compliance review.</p><label>Business name<input required value={form.advertiserName} onChange={(event)=>setForm({...form,advertiserName:event.target.value})}/></label><label>Service category<select value={form.category} onChange={(event)=>setForm({...form,category:event.target.value})}><option value="veterinary_clinic">Veterinary clinic</option><option value="pet_supply_store">Pet supply store</option><option value="dog_training">Dog training</option><option value="grooming_boarding">Grooming or boarding</option><option value="pet_insurance_education">Pet insurance education</option></select></label><label>Service area<input required value={form.localArea} onChange={(event)=>setForm({...form,localArea:event.target.value})}/></label><label>Headline<input required minLength="3" maxLength="100" value={form.headline} onChange={(event)=>setForm({...form,headline:event.target.value})}/></label><label>Message<textarea required minLength="3" maxLength="240" value={form.body} onChange={(event)=>setForm({...form,body:event.target.value})}/></label><label>Destination URL<input required type="url" value={form.landingUrl} onChange={(event)=>setForm({...form,landingUrl:event.target.value})}/></label><label>Optional image URL<input type="url" value={form.imageUrl} onChange={(event)=>setForm({...form,imageUrl:event.target.value})}/></label><label><input required type="checkbox" checked={form.advertiserAgreementAccepted} onChange={(event)=>setForm({...form,advertiserAgreementAccepted:event.target.checked})}/> I accept the advertiser agreement and certify these claims are accurate and appropriately licensed.</label>{status?<p className="form-status" role="status">{status}</p>:null}<button>Continue to secure checkout</button><p className="switch"><a href="/">Return to LOSTPETS</a></p></form></main>;
+}
 function App() {
-  const [session, setSession] = useState(() =>
-    JSON.parse(localStorage.getItem("lp-session") || "null"),
-  );
+  const [session, setSession] = useState(undefined);
   const [data, setData] = useState({ cases: [], sightings: [], messages: [] }),
     [tab, setTab] = useState("Dashboard"),
     [showCase, setShowCase] = useState(false);
-  const load = async () => {
-    if (session)
+  const load = async (activeSession = session) => {
+    if (activeSession)
       try {
-        setData(await call("/bootstrap", {}, session.token));
+        setData(await call("/bootstrap"));
       } catch {
-        localStorage.removeItem("lp-session");
         setSession(null);
       }
   };
   useEffect(() => {
-    load();
-  }, [session]);
+    call("/auth/session")
+      .then((current) => {
+        setSession(current);
+        return load(current);
+      })
+      .catch(() => setSession(null));
+  }, []);
   const auth = (x) => {
-    localStorage.setItem("lp-session", JSON.stringify(x));
     setSession(x);
+    load(x);
   };
+  if (session === undefined) return <main className="auth-loading"><BrandLockup /><p>Securing your LOSTPETS session…</p></main>;
   if (!session) return <Auth onAuth={auth} />;
   const active = data.cases.filter(
     (c) => !["reunited", "closed"].includes(c.status),
@@ -223,7 +300,6 @@ function App() {
     await call(
       "/cases",
       { method: "POST", body: JSON.stringify(f) },
-      session.token,
     );
     setShowCase(false);
     load();
@@ -237,6 +313,7 @@ function App() {
     ["Messages", "Chat about a case"],
     ["Community Events", "Clinics, drives & workshops"],
     ["Pet Support Resources", "Free and low-cost assistance"],
+    ["Account Security", "Email, password & MFA"],
     ...(session.user.role === "Platform Admin"
       ? [["Community Operations", "Review & verification queues"]]
       : []),
@@ -266,7 +343,8 @@ function App() {
             {i === 2 && <p className="navgroup">CASES & MAP</p>}
             {i === 5 && <p className="navgroup">MESSAGES</p>}
             {i === 6 && <p className="navgroup">COMMUNITY SUPPORT</p>}
-            {i === 8 && <p className="navgroup">ADMINISTRATION</p>}
+            {i === 8 && <p className="navgroup">ACCOUNT</p>}
+            {i === 9 && <p className="navgroup">ADMINISTRATION</p>}
             <button
               className={tab === x ? "selected" : ""}
               onClick={() => setTab(x)}
@@ -279,8 +357,7 @@ function App() {
         <button
           className="logout"
           onClick={() => {
-            localStorage.removeItem("lp-session");
-            setSession(null);
+            call("/auth/logout", { method: "POST" }).finally(() => setSession(null));
           }}
         >
           Sign out
@@ -305,6 +382,7 @@ function App() {
             "Community Events",
             "Pet Support Resources",
             "Community Operations",
+            "Account Security",
           ].includes(tab) && (
             <button className="primary" onClick={() => setShowCase(true)}>
               Report
@@ -336,11 +414,12 @@ function App() {
           />
         )}
         {tab === "Community Events" && (
-          <CommunityEvents token={session.token} user={session.user} />
+          <CommunityEvents user={session.user} />
         )}
         {tab === "Pet Support Resources" && (
-          <PetResources token={session.token} />
+          <PetResources user={session.user} />
         )}
+        {tab === "Account Security" && <AccountSecurity user={session.user} onUser={(user) => setSession({ user })} />}
         {tab === "Community Operations" &&
           session.user.role === "Platform Admin" && (
             <CommunityOperations token={session.token} />
@@ -355,7 +434,39 @@ function App() {
   );
 }
 
+function AccountSecurity({ user, onUser }) {
+  const [setup, setSetup] = useState(null), [code, setCode] = useState(""), [password, setPassword] = useState(""), [status, setStatus] = useState(""), [recoveryCodes, setRecoveryCodes] = useState([]);
+  const [organization, setOrganization] = useState({nonprofitStatus:true,ein:"",websiteUrl:"",phoneConfirmed:false});
+  const [submissions,setSubmissions]=useState([]), [appealId,setAppealId]=useState(""), [appealReason,setAppealReason]=useState("");
+  useEffect(()=>{ call("/my/community-submissions").then(setSubmissions).catch(()=>setSubmissions([])); },[]);
+  const begin = async () => { try { setSetup(await call("/auth/mfa/setup", { method: "POST" })); setStatus("Add the setup key to your authenticator, then enter its current code."); } catch (error) { setStatus(error.message); } };
+  const enable = async (event) => { event.preventDefault(); try { const result=await call("/auth/mfa/enable",{method:"POST",body:JSON.stringify({code})}); setRecoveryCodes(result.recoveryCodes); onUser({...user,mfaEnabled:true}); setSetup(null); setStatus("MFA is enabled. Store every recovery code securely; each works once."); } catch(error) { setStatus(error.message); } };
+  const disable = async (event) => { event.preventDefault(); try { const result=await call("/auth/mfa/disable",{method:"POST",body:JSON.stringify({password,code})}); onUser(result.user); setCode(""); setPassword(""); setStatus(result.status); } catch(error) { setStatus(error.message); } };
+  const resend = async () => { try { const result=await call("/auth/email/resend",{method:"POST"}); setStatus(result.status); } catch(error) { setStatus(error.message); } };
+  const verifyOrganization = async (event) => { event.preventDefault(); try { const result=await call("/organizations/verification",{method:"POST",body:JSON.stringify(organization)}); setStatus(`Organization verification submitted: ${result.status}.`); } catch(error) { setStatus(error.message); } };
+  const appealable=submissions.filter((item)=>["rejected","needs_changes"].includes(item.status));
+  return (
+    <section className="panel security-panel">
+      <div className="panel-kicker">ACCOUNT PROTECTION</div>
+      <h2>Account security</h2>
+      <p>Email status: <b>{user.emailVerified ? "Verified" : "Verification pending"}</b></p>
+      {!user.emailVerified && <button className="secondary-action" onClick={resend}>Resend verification email</button>}
+      <p>Multi-factor authentication: <b>{user.mfaEnabled ? "Enabled" : "Not enabled"}</b></p>
+      {!user.mfaEnabled && !setup && <button className="primary" onClick={begin}>Set up MFA</button>}
+      {setup && <form onSubmit={enable}><label>Authenticator setup key<input readOnly value={setup.secret} onFocus={(event) => event.target.select()} /></label><label>Current 6-digit code<input required autoComplete="one-time-code" value={code} onChange={(event) => setCode(event.target.value)} /></label><button className="primary">Enable MFA</button></form>}
+      {user.mfaEnabled && <form onSubmit={disable}><h3>Disable MFA</h3><label>Current password<input required type="password" value={password} onChange={(event) => setPassword(event.target.value)} /></label><label>Current authenticator code<input required value={code} onChange={(event) => setCode(event.target.value)} /></label><button className="secondary-action">Disable MFA</button></form>}
+      {recoveryCodes.length > 0 && <div><h3>One-time recovery codes</h3><p>Copy these now. They will not be shown again.</p><pre>{recoveryCodes.join("\n")}</pre></div>}
+      {user.organizationId && <form onSubmit={verifyOrganization}><h3>Organization verification</h3><label>Organization website<input required type="url" value={organization.websiteUrl} onChange={(event) => setOrganization({ ...organization, websiteUrl: event.target.value })} /></label><label>EIN, if applicable<input value={organization.ein} onChange={(event) => setOrganization({ ...organization, ein: event.target.value })} placeholder="12-3456789" /></label><label><input type="checkbox" checked={organization.nonprofitStatus} onChange={(event) => setOrganization({ ...organization, nonprofitStatus: event.target.checked })} /> Registered nonprofit</label><label><input required type="checkbox" checked={organization.phoneConfirmed} onChange={(event) => setOrganization({ ...organization, phoneConfirmed: event.target.checked })} /> I confirm the organization phone number is current and publicly verifiable.</label><button className="primary">Submit organization verification</button></form>}
+      {appealable.length > 0 && <form onSubmit={appeal}><h3>Appeal a moderation decision</h3><label>Submission<select required value={appealId} onChange={(event) => setAppealId(event.target.value)}><option value="">Choose a submission</option>{appealable.map((item) => <option key={`${item.entityType}-${item.id}`} value={item.id}>{item.title} · {item.status.replaceAll("_", " ")}</option>)}</select></label><label>Why should this decision be reconsidered?<textarea required minLength="20" maxLength="2000" value={appealReason} onChange={(event) => setAppealReason(event.target.value)} /></label><button className="primary">Submit appeal</button></form>}
+      {status && <p className="form-status" role="status">{status}</p>}
+    </section>
+  );
+}
+
 function Root() {
+  if (window.location.pathname === "/verify-email") return <AccountAction type="verify" />;
+  if (window.location.pathname === "/reset-password") return <AccountAction type="reset" />;
+  if (window.location.pathname === "/advertise") return <Advertise />;
   const publicPage = window.location.pathname.startsWith("/events")
     ? "events"
     : window.location.pathname.startsWith("/resources")
