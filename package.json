@@ -9,6 +9,7 @@
     "db:migrate": "node server/migrate.js",
     "content:import": "node server/import-content.js",
     "notifications:process": "node server/process-notifications.js",
+    "proof:e2e": "node server/e2e-proof.mjs",
     "check": "node --check server/index.js && node --check server/community.js && node --check server/import-content.js && node --check server/process-notifications.js",
     "test": "node --test server/*.test.js",
     "build": "vite build",
